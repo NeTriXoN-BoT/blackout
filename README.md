@@ -1,11 +1,11 @@
 <h1 align="center">
-  <img src="docs/artwork/blackout-banner.webp" width="100%" alt="Blackout — Keep your cursor and windows on the screens you’re using.">
+  <img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/blackout-banner.webp" width="100%" alt="Blackout — Keep your cursor and windows on the screens you’re using.">
 </h1>
 
 <p align="center">
-  <a href="https://github.com/NeTriXoN-BoT/blackout/releases/download/v2.9.0/Blackout-2.9.0.zip"><img src="docs/artwork/download-windows.svg" width="236" alt="Download Blackout 2.9.0 for Windows (64-bit ZIP)"></a>
+  <a href="https://github.com/NeTriXoN-BoT/blackout/releases/download/v2.9.0/Blackout-2.9.0.zip"><img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/download-windows.svg" width="236" alt="Download Blackout 2.9.0 for Windows (64-bit ZIP)"></a>
   &nbsp;
-  <a href="https://github.com/NeTriXoN-BoT/blackout/releases"><img src="docs/artwork/all-releases.svg" width="150" alt="All releases"></a>
+  <a href="https://github.com/NeTriXoN-BoT/blackout/releases"><img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/all-releases.svg" width="150" alt="All releases"></a>
 </p>
 
 **Blackout** runs in the Windows system tray. When you switch off a monitor, Blackout removes it
@@ -93,7 +93,6 @@ CPU use (v2.1, 27 Nov 2026): about 0.06 % in Task Manager on a 32-thread CPU.
 
 | Path | What |
 | --- | --- |
-| [`docs/artwork/`](docs/artwork/) | Blackout logos, banner, download buttons and social preview |
 | `src\` | C# source (.NET Framework 4, built with the `csc.exe` that ships with Windows) |
 | `tools\MakeIcon.cs` | Draws the tray/exe icon; `build.ps1` writes it to `src\Blackout.ico` before compiling |
 | `build.ps1` | Builds `app\Blackout.exe` and the release zip `dist\Blackout-<version>.zip` |
