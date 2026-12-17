@@ -111,3 +111,7 @@ icons by name only, no folder paths), `--autostart on|off|remove|status`.
 - Needs DDC/CI on in the monitor's menu (on by default on most monitors).
 - Virtual displays (Parsec, DisplayLink, remote desktop) have no power state and are not watched.
 - Duplicated (cloned) screens are not watched.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
