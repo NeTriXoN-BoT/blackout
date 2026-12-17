@@ -1,13 +1,30 @@
-# Blackout
+<h1 align="center">
+  <img src="docs/artwork/blackout-banner.webp" width="100%" alt="Blackout — Keep your cursor and windows on the screens you’re using.">
+</h1>
 
-Windows keeps a switched-off monitor in the desktop when its cable still says "connected"
-(typical for HDMI: the PC's 5 V powers the monitor's ID chip, so the hot-plug line stays up).
-The mouse and new windows then wander onto a dark screen.
+<p align="center">
+  <a href="https://github.com/NeTriXoN-BoT/blackout/releases/download/v2.9.0/Blackout-2.9.0.zip"><img src="docs/artwork/download-windows.svg" width="236" alt="Download Blackout 2.9.0 for Windows (64-bit ZIP)"></a>
+  &nbsp;
+  <a href="https://github.com/NeTriXoN-BoT/blackout/releases"><img src="docs/artwork/all-releases.svg" width="150" alt="All releases"></a>
+</p>
 
-Blackout fixes that automatically for every connected monitor, on NVIDIA, AMD and Intel graphics.
-It finds the monitors by itself (re-read every 250 ms, so a newly plugged-in one is picked up too).
+**Blackout** runs in the Windows system tray. When you switch off a monitor, Blackout removes it
+from your desktop so your cursor and windows stay on the screens you can see. Switch it back on
+and Blackout restores its position, resolution, refresh rate and rotation.
+
+## Get started
+
+1. On Windows 10 or 11 (64-bit), check that **DDC/CI** is enabled in your monitor’s menu.
+2. Download the Windows ZIP above or from the [latest release](https://github.com/NeTriXoN-BoT/blackout/releases/latest). Extract it and double-click `Install.cmd`. No admin rights are needed.
+3. Right-click the crescent moon in the system tray to check your monitors or pause Blackout.
+
+To uninstall, double-click `Uninstall.cmd` in the extracted folder.
 
 ## How it works
+
+Windows can keep a switched-off monitor on the desktop when its cable still reports a connection.
+This is common with HDMI because the PC can keep the monitor’s ID chip powered.
+Blackout checks for connected monitors every 250 ms on NVIDIA, AMD and Intel graphics.
 
 - **Noticing "off":** every 0.25 s it asks each monitor in the desktop for its power state over
   DDC/CI (VCP `D6`): through the graphics driver on NVIDIA/AMD, otherwise through Windows' own
@@ -76,6 +93,7 @@ CPU use (v2.1, 27 Nov 2026): about 0.06 % in Task Manager on a 32-thread CPU.
 
 | Path | What |
 | --- | --- |
+| [`docs/artwork/`](docs/artwork/) | Blackout logos, banner, download buttons and social preview |
 | `src\` | C# source (.NET Framework 4, built with the `csc.exe` that ships with Windows) |
 | `tools\MakeIcon.cs` | Draws the tray/exe icon; `build.ps1` writes it to `src\Blackout.ico` before compiling |
 | `build.ps1` | Builds `app\Blackout.exe` and the release zip `dist\Blackout-<version>.zip` |

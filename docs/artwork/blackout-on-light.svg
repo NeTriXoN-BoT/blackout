@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="784" height="150" viewBox="0 0 784 150" role="img" aria-label="Blackout">
+  <title>Blackout</title>
+  <g transform="translate(15 15) scale(1)">
+    <defs>
+      <linearGradient id="frame" x1="0%" y1="0%" x2="46%" y2="100%">
+        <stop stop-color="#3475ea"/><stop offset=".58" stop-color="#1c48b4"/><stop offset="1" stop-color="#101e51"/>
+      </linearGradient>
+      <linearGradient id="moon" x1="20%" y1="0%" x2="85%" y2="100%">
+        <stop stop-color="#f2fcff"/><stop offset=".45" stop-color="#a1daff"/><stop offset="1" stop-color="#829aff"/>
+      </linearGradient>
+      <linearGradient id="sky" x1="0%" y1="100%" x2="100%" y2="0%">
+        <stop stop-color="#163476"/><stop offset=".7" stop-color="#081937"/><stop offset="1" stop-color="#081328"/>
+      </linearGradient>
+    </defs>
+    <path fill="url(#frame)" d="M20 0H120Q140 0 140 20V77Q140 97 120 97H78V108H98a6 6 0 0 1 0 12H42a6 6 0 0 1 0-12H62V97H20Q0 97 0 77V20Q0 0 20 0Z"/>
+    <rect fill="url(#sky)" x="11" y="11" width="118" height="75" rx="9"/>
+    <path fill="url(#moon)" d="M65.2 21.3A27.4 27.4 0 1 0 95.1 59.4A23.3 23.3 0 0 1 65.2 21.3Z"/>
+  <path fill="#d7f0ff" opacity="1" transform="translate(84 36) scale(1)" d="M0-10C1.5-2.6 2.6-1.5 9 0 2.6 1.5 1.5 2.6 0 10-1.5 2.6-2.6 1.5-9 0-2.6-1.5-1.5-2.6 0-10Z"/>
+    <g fill="#071b3a" fill-rule="evenodd" transform="translate(171 10)">
+      <path transform="translate(0 0)" d="M0 0H42C63 0 75 10 75 26C75 36 70 44 61 47C72 50 79 58 79 71C79 89 65 100 44 100H0ZM21 17V40H40C49 40 54 36 54 28.5S49 17 40 17ZM21 57V83H42C52 83 57 78.5 57 70S52 57 42 57Z"/>
+      <path transform="translate(90 0)" d="M0 -3H20V100H0Z"/>
+      <path transform="translate(120 0)" d="M36 24C47 24 55 28 60 35V26H79V100H60V91C55 98 47 102 36 102C15 102 0 85 0 63S15 24 36 24ZM40 42C28.5 42 20 51 20 63S28.5 84 40 84S60 75 60 63S51.5 42 40 42Z"/>
+      <path transform="translate(209 0)" d="M74 48L56 55C53 47 47 42 39 42C28 42 20 51 20 63S28 84 39 84C47 84 53 79 56 71L74 78C69 93 55 102 39 102C16 102 0 85 0 63S16 24 39 24C55 24 69 33 74 48Z"/>
+      <path transform="translate(292 0)" d="M0-3H20V55L47 26H72L42 57L73 100H49L28 70L20 78V100H0Z"/>
+      <path transform="translate(362 0)" d="M40 24C63 24 80 41 80 63S63 102 40 102S0 85 0 63S17 24 40 24ZM40 42C28.5 42 20 51 20 63S28.5 84 40 84S60 75 60 63S51.5 42 40 42Z"/>
+      <path transform="translate(451 0)" d="M0 26H20V67C20 78 25.5 84 35 84C45 84 52 77 52 65V26H72V100H53V91C48 98 40 102 29 102C11 102 0 90 0 71Z"/>
+      <path transform="translate(531 0)" d="M13 8L33 3V26H52V43H33V72Q33 83 44 83Q48 83 52 82V99Q47 101 39 101Q13 101 13 75V43H0V26H13Z"/>
+    </g>
+  </g>
+</svg>

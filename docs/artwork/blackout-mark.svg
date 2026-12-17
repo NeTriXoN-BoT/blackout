@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="Blackout">
+  <title>Blackout</title>
+  <g transform="translate(10 20) scale(1)">
+    <defs>
+      <linearGradient id="frame" x1="0%" y1="0%" x2="46%" y2="100%">
+        <stop stop-color="#ecfbff"/><stop offset=".58" stop-color="#95c9ff"/><stop offset="1" stop-color="#839bff"/>
+      </linearGradient>
+      <linearGradient id="moon" x1="20%" y1="0%" x2="85%" y2="100%">
+        <stop stop-color="#f2fcff"/><stop offset=".45" stop-color="#a1daff"/><stop offset="1" stop-color="#829aff"/>
+      </linearGradient>
+      <linearGradient id="sky" x1="0%" y1="100%" x2="100%" y2="0%">
+        <stop stop-color="#163476"/><stop offset=".7" stop-color="#081937"/><stop offset="1" stop-color="#081328"/>
+      </linearGradient>
+    </defs>
+    <path fill="url(#frame)" d="M20 0H120Q140 0 140 20V77Q140 97 120 97H78V108H98a6 6 0 0 1 0 12H42a6 6 0 0 1 0-12H62V97H20Q0 97 0 77V20Q0 0 20 0Z"/>
+    <rect fill="url(#sky)" x="11" y="11" width="118" height="75" rx="9"/>
+    <path fill="url(#moon)" d="M65.2 21.3A27.4 27.4 0 1 0 95.1 59.4A23.3 23.3 0 0 1 65.2 21.3Z"/>
+  <path fill="#d7f0ff" opacity="1" transform="translate(84 36) scale(1)" d="M0-10C1.5-2.6 2.6-1.5 9 0 2.6 1.5 1.5 2.6 0 10-1.5 2.6-2.6 1.5-9 0-2.6-1.5-1.5-2.6 0-10Z"/>
+  </g>
+</svg>
