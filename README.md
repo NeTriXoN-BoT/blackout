@@ -4,8 +4,6 @@
 
 <p align="center">
   <a href="https://github.com/NeTriXoN-BoT/blackout/releases/download/v2.9.0/Blackout-2.9.0.zip"><img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/download-windows.svg" width="236" alt="Download Blackout 2.9.0 for Windows (64-bit ZIP)"></a>
-  &nbsp;
-  <a href="https://github.com/NeTriXoN-BoT/blackout/releases"><img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/all-releases.svg" width="150" alt="All releases"></a>
 </p>
 
 **Blackout** runs in the Windows system tray. When you switch off a monitor, Blackout removes it
