@@ -1,0 +1,85 @@
+# Blackout
+
+Windows keeps a switched-off monitor in the desktop when its cable still says "connected"
+(typical for HDMI: the PC's 5 V powers the monitor's ID chip, so the hot-plug line stays up).
+The mouse and new windows then wander onto a dark screen.
+
+Blackout fixes that automatically for every connected monitor, on NVIDIA, AMD and Intel graphics.
+It finds the monitors by itself (re-read every 250 ms, so a newly plugged-in one is picked up too).
+
+## How it works
+
+- **Noticing "off":** every 0.25 s it asks each monitor in the desktop for its power state over
+  DDC/CI (VCP `D6`): through the graphics driver on NVIDIA/AMD, otherwise through Windows' own
+  monitor API (`dxva2`). Windows' path waits behind other DDC/CI tools (Monitorian, LG OnScreen
+  Control): it hung ~3 s after every display change while Monitorian re-scanned. After an "off" or a
+  sudden silence it re-checks every 0.1 s. Once "off" has held for 0.25 s, counted from a silence
+  right before it (at least 2 "off" answers), it removes that monitor from the desktop, like Win+P
+  "PC screen only" for that one screen. Measured on the AOC: about 0.2 s after its first "off"
+  answer, plus ~90 ms for Windows. The monitor itself takes 0.5-1 s to report "off".
+- **Noticing "on":** once a monitor is out of the desktop, only the graphics driver can still reach
+  its DDC/CI line, so Blackout asks it every 0.25 s through the vendor's driver library:
+  NVIDIA `nvapi64.dll` (NvAPI_I2CRead/Write), AMD `atiadlxx.dll` (ADL2_Display_DDCBlockAccess_Get),
+  Intel `ControlLib.dll` (IGCL ctlI2CAccess). When it says "on", Blackout puts the monitor back with
+  **exactly the layout it had** (position, resolution, refresh rate, rotation, main screen) by
+  re-applying the saved layout.
+- **Desktop icons:** Explorer keeps a separate icon layout per monitor combination, so icons jump to
+  other screens when monitors come and go. Blackout keeps every desktop icon on the main screen:
+  2.5-20 s after each monitor change, and every 5 s otherwise, stray icons are moved back (to their
+  remembered place, or with auto-arrange on, to the end of the main screen's arrangement).
+  Uses the shell's IShellWindows -> IFolderView interfaces. Tray switch "Keep desktop icons on the main screen".
+
+Tested on NVIDIA (RTX 5070 Ti). The AMD and Intel paths are written from the vendors' SDKs and
+guarded by the self-checks below; AMD's driver loads and lists its outputs here, but no monitor
+was on an AMD output yet.
+
+Measured 27 Nov 2026 at 240 Hz: nonstop checks (13-16/s, about 25 times Blackout's rate) through
+either path gave no extra late frames. The checks do not stutter games.
+
+## Safety rules
+
+- Only a clear "off/standby" answer counts. A monitor that does not answer is never disconnected.
+- Before disconnecting, the graphics-driver path must see the same monitor as "off" too.
+- **Self-check:** after disconnecting, the driver path must keep answering within 6 s. If it can't
+  (a graphics card Blackout can't reach that way), the monitor is reconnected at once and listed in
+  `unwatchable.txt`, which means it's never disconnected again. After a driver-reported "on", Windows must
+  see the monitor on within 12 s, or it is listed too. Delete `unwatchable.txt` to try again.
+- Nothing is disconnected while Windows has the screens asleep, for 15 s after they wake, 3 s after
+  Blackout starts, 3 s after any resolution/refresh/HDR change, or 5 s after a monitor comes back.
+- Borderless and windowed games are handled normally. In exclusive fullscreen, disconnecting waits
+  until you leave the game (the mouse is locked to it anyway, and a layout change could throw the
+  game out of fullscreen). Switching a monitor on reconnects it right away, also in a game.
+- At least one screen always stays connected. If every screen is off, the main one stays.
+- The change is never written to Windows' saved layouts. A restart, a crash or Win+P "Extend"
+  always brings everything back. If Blackout crashes, it first hands its monitors back to Windows.
+- Monitors you disconnected yourself (Win+P, Settings) are never touched.
+- Exit/Pause in the tray menu reconnects everything Blackout disconnected.
+
+## Tray menu
+
+Monitor states, graphics line (`NVIDIA ✓ · AMD ✗ · Intel ✗`: ✓ = that driver runs a monitor right
+now), Keep desktop icons on the main screen, Start with Windows, Pause, Open log, Exit.
+
+CPU use (v2.1, 27 Nov 2026): about 0.06 % in Task Manager on a 32-thread CPU.
+
+## Files
+
+| Path | What |
+| --- | --- |
+| `src\` | C# source (.NET Framework 4, built with the `csc.exe` that ships with Windows) |
+| `build.ps1` | Builds `app\Blackout.exe` and the release zip `dist\Blackout-<version>.zip` |
+| `package\` | Install.cmd / Uninstall.cmd / README.txt that go into the zip |
+| `install.ps1` | Copies the exe to `%LOCALAPPDATA%\Programs\Blackout`, adds the logon task "Blackout", starts it |
+| `uninstall.ps1` | Stops it (reconnecting monitors), removes the task and the files |
+| `%LOCALAPPDATA%\Programs\Blackout\` | `Blackout.log`, `settings.txt`, `state.txt` (disconnected monitors, same boot only), `icons.txt` (remembered icon places), `unwatchable.txt` |
+
+Command line: `Blackout.exe --quit`, `--diag [file]` (report of drivers, monitors, readings, icons),
+`--autostart on|off|status`.
+
+Run `install.ps1` from Explorer or a normal PowerShell.
+
+## Limits
+
+- Needs DDC/CI on in the monitor's menu (on by default on most monitors).
+- Virtual displays (Parsec, DisplayLink, remote desktop) have no power state and are not watched.
+- Duplicated (cloned) screens are not watched.

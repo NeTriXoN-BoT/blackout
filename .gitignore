@@ -1,0 +1,15 @@
+# Build output (build.ps1)
+app/
+dist/
+
+# Runtime files
+*.log
+state.txt
+
+# Editor / OS
+.vs/
+.vscode/
+*.suo
+*.user
+Thumbs.db
+desktop.ini
