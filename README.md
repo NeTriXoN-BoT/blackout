@@ -20,21 +20,27 @@ It finds the monitors by itself (re-read every 250 ms, so a newly plugged-in one
 - **Noticing "on":** once a monitor is out of the desktop, only the graphics driver can still reach
   its DDC/CI line, so Blackout asks it every 0.25 s through the vendor's driver library:
   NVIDIA `nvapi64.dll` (NvAPI_I2CRead/Write), AMD `atiadlxx.dll` (ADL2_Display_DDCBlockAccess_Get),
-  Intel `ControlLib.dll` (IGCL ctlI2CAccess). When it says "on", Blackout puts the monitor back with
-  **exactly the layout it had** (position, resolution, refresh rate, rotation, main screen) by
-  re-applying the saved layout.
+  Intel `ControlLib.dll` (IGCL ctlI2CAccess), loaded from System32 only. When it says "on", Blackout
+  puts the monitor back with **exactly the settings it had** (position, resolution, refresh rate,
+  rotation, main screen). The other screens keep their current settings, so a resolution or refresh
+  rate changed while it was off (by hand or by a game) stays.
 - **Desktop icons:** Explorer keeps a separate icon layout per monitor combination, so icons jump to
   other screens when monitors come and go. Blackout keeps every desktop icon on the main screen:
   2.5-20 s after each monitor change, and every 5 s otherwise, stray icons are moved back (to their
-  remembered place, or with auto-arrange on, to the end of the main screen's arrangement).
-  Uses the shell's IShellWindows -> IFolderView interfaces. Tray switch "Keep desktop icons on the main screen".
+  remembered place, or with auto-arrange on, to the end of the main screen's arrangement). After a
+  monitor change each icon is put back once (Explorer may snap it to its grid a few pixels off).
+  Places are remembered per main screen and resolution, so a game's resolution never overwrites
+  them, and nothing is done while a fullscreen app is in front. When no icon moved, the check every
+  5 s only reads positions. Uses the shell's IShellWindows -> IFolderView interfaces. Tray switch
+  "Keep desktop icons on the main screen".
 
 Tested on NVIDIA (RTX 5070 Ti). The AMD and Intel paths are written from the vendors' SDKs and
 guarded by the self-checks below; AMD's driver loads and lists its outputs here, but no monitor
 was on an AMD output yet.
 
 Measured 27 Nov 2026 at 240 Hz: nonstop checks (13-16/s, about 25 times Blackout's rate) through
-either path gave no extra late frames. The checks do not stutter games.
+either path gave no extra late frames. The checks do not stutter games. While a fullscreen app is in
+front they still slow down to one per second per monitor.
 
 ## Safety rules
 
@@ -46,9 +52,13 @@ either path gave no extra late frames. The checks do not stutter games.
   see the monitor on within 12 s, or it is listed too. Delete `unwatchable.txt` to try again.
 - Nothing is disconnected while Windows has the screens asleep, for 15 s after they wake, 3 s after
   Blackout starts, 3 s after any resolution/refresh/HDR change, or 5 s after a monitor comes back.
-- Borderless and windowed games are handled normally. In exclusive fullscreen, disconnecting waits
-  until you leave the game (the mouse is locked to it anyway, and a layout change could throw the
-  game out of fullscreen). Switching a monitor on reconnects it right away, also in a game.
+- **Games and other fullscreen apps:** while one is in front (exclusive or borderless fullscreen, a
+  fullscreen video), and for 10 s after you leave it (so a quick Alt+Tab changes nothing), no monitor
+  is disconnected: every layout change makes games re-check their screens (stutters, windows jumping,
+  losing fullscreen). A monitor switched off meanwhile only gets the mouse kept off it, and is
+  disconnected once you leave the app. The same goes for a switched-off monitor Windows puts back by
+  itself (it does that when another screen drops out or re-applies its saved layout, since the cable
+  still says "connected"). Switching a monitor on reconnects it right away, also in a game.
 - At least one screen always stays connected. If every screen is off, the main one stays.
 - The change is never written to Windows' saved layouts. A restart, a crash or Win+P "Extend"
   always brings everything back. If Blackout crashes, it first hands its monitors back to Windows.
@@ -70,11 +80,11 @@ CPU use (v2.1, 27 Nov 2026): about 0.06 % in Task Manager on a 32-thread CPU.
 | `build.ps1` | Builds `app\Blackout.exe` and the release zip `dist\Blackout-<version>.zip` |
 | `package\` | Install.cmd / Uninstall.cmd / README.txt that go into the zip |
 | `install.ps1` | Copies the exe to `%LOCALAPPDATA%\Programs\Blackout`, adds the logon task "Blackout", starts it |
-| `uninstall.ps1` | Stops it (reconnecting monitors), removes the task and the files |
+| `uninstall.ps1` | Stops it (reconnecting monitors; if it must be forced, Win+P "Extend" brings them back), removes the task and the files |
 | `%LOCALAPPDATA%\Programs\Blackout\` | `Blackout.log`, `settings.txt`, `state.txt` (disconnected monitors, same boot only), `icons.txt` (remembered icon places), `unwatchable.txt` |
 
-Command line: `Blackout.exe --quit`, `--diag [file]` (report of drivers, monitors, readings, icons),
-`--autostart on|off|status`.
+Command line: `Blackout.exe --quit`, `--diag [file]` (report of drivers, monitors, readings, icons;
+icons by name only, no folder paths), `--autostart on|off|status`.
 
 Run `install.ps1` from Explorer or a normal PowerShell.
 

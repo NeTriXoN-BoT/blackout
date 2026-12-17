@@ -42,7 +42,6 @@ public class IconKeeper
     interface IShellView { void GetWindow(out IntPtr hwnd); }
 
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; public POINT(int x, int y) { X = x; Y = y; } }
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
     [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IFolderView
@@ -95,10 +94,18 @@ public class IconKeeper
     readonly string path;
     readonly object gate = new object();
     DateTime lastChange = DateTime.MinValue;
-    int movedThisChange, failures;
-    // main monitor -> icon name -> position relative to that monitor's top-left
+    int changeId, failures;
+    // "main monitor|WxH" -> icon name -> position relative to that monitor's top-left. One layout per
+    // resolution, so a game's lower resolution can never overwrite the normal one.
+    // (Files from before 2.9 have plain "main monitor" keys; those are still read as a fallback.)
     readonly Dictionary<string, Dictionary<string, POINT>> places = new Dictionary<string, Dictionary<string, POINT>>();
     bool placesDirty;
+    // Icons already put back since the last monitor change (only once: Explorer may snap an icon to its
+    // grid a few pixels off, and moving it again would fight Explorer until the settling time ends).
+    readonly HashSet<string> placedThisChange = new HashSet<string>();
+    int placedChange = -1;
+    string lastSignature;   // screen and icon positions at the last full look
+    bool wasFullscreen;
 
     IFolderView view;
     IntPtr listView;
@@ -123,7 +130,7 @@ public class IconKeeper
     // Monitor layout changed (or Explorer restarted): restore places once Explorer has settled.
     public void DisplayChanged(bool explorerRestarted)
     {
-        lock (gate) { lastChange = DateTime.Now; movedThisChange = 0; if (explorerRestarted) listView = IntPtr.Zero; }
+        lock (gate) { lastChange = DateTime.Now; changeId++; if (explorerRestarted) listView = IntPtr.Zero; }
         wake.Set();
     }
 
@@ -132,9 +139,15 @@ public class IconKeeper
         try { Load(); } catch (Exception ex) { log("icon places not loaded: " + ex.Message); }
         while (!quit.WaitOne(0))
         {
+            // Nothing while a fullscreen app (a game) is in front: its resolution would count as the main
+            // screen's size, and the passes would only cost the game time. Afterwards icons go back like
+            // after a monitor change.
+            bool fs = Fullscreen.Current() != Fullscreen.Kind.None;
+            if (fs != wasFullscreen) { wasFullscreen = fs; if (!fs) DisplayChanged(false); }
             TimeSpan since; lock (gate) since = DateTime.Now - lastChange;
             int wait;
-            if (since < SettleDelay) wait = (int)(SettleDelay - since).TotalMilliseconds + 50;
+            if (fs) wait = 2000;
+            else if (since < SettleDelay) wait = (int)(SettleDelay - since).TotalMilliseconds + 50;
             else
             {
                 bool settling = since < SettleWindow;
@@ -207,8 +220,9 @@ public class IconKeeper
         try
         {
             if (!k.Connect()) return "  desktop view not found\n";
-            RECT mon, work; string id;
-            k.MainMonitor(out mon, out work, out id);
+            DesktopMonitors.Monitor main; string id;
+            if (!k.MainMonitor(out main, out id)) return "  main monitor not found\n";
+            var mon = main.Bounds; var work = main.Work;
             POINT origin = new POINT(0, 0); ClientToScreen(k.listView, ref origin);
             POINT sp; k.view.GetSpacing(out sp);
             sb.AppendFormat("  main monitor {0},{1}-{2},{3} work {4},{5}-{6},{7} id {8}\n  list origin {9},{10} spacing {11}x{12} auto-arrange {13}\n",
@@ -224,10 +238,12 @@ public class IconKeeper
                 STRRET sr; folder.GetDisplayNameOf(pidl, SHGDN_FORPARSING, out sr);
                 string name; StrRetToBSTR(ref sr, pidl, out name);
                 int x = pt.X + origin.X, y = pt.Y + origin.Y;
-                bool main = x >= mon.Left && x < mon.Right && y >= mon.Top && y < mon.Bottom;
-                sb.AppendFormat("  {0,6},{1,6} {2} {3}\n", x, y, main ? "main " : "OTHER", name);
+                bool onMain = x >= mon.Left && x < mon.Right && y >= mon.Top && y < mon.Bottom;
+                // Only the icon's own name: the full path would put the Windows user name into a file people send.
+                sb.AppendFormat("  {0,6},{1,6} {2} {3}\n", x, y, onMain ? "main " : "OTHER", ShortName(name));
                 Marshal.FreeCoTaskMem(pidl);
             }
+            Marshal.ReleaseComObject(folder);
         }
         catch (Exception ex) { sb.Append("  error: " + ex.GetType().Name + ": " + ex.Message + "\n"); }
         finally { k.Release(); }
@@ -243,21 +259,29 @@ public class IconKeeper
         // end of the main screen's arrangement and Explorer tidies them in; exact places don't apply.
         bool auto = view.GetAutoArrange() == 0;
 
-        RECT mon, work; string mainId;
-        if (!MainMonitor(out mon, out work, out mainId)) return;
+        DesktopMonitors.Monitor main; string mainId;
+        if (!MainMonitor(out main, out mainId)) return;
+        var mon = main.Bounds; var work = main.Work;
 
         POINT origin = new POINT(0, 0);
         ClientToScreen(listView, ref origin);
         POINT spacing; view.GetSpacing(out spacing);
         if (spacing.X <= 0 || spacing.Y <= 0) return;
 
+        int change; lock (gate) change = changeId;
+        if (change != placedChange) { placedChange = change; placedThisChange.Clear(); }
+
         var icons = new List<Icon>();
+        IShellFolder folder = null;
         try
         {
-            object f; Guid fid = typeof(IShellFolder).GUID;
-            view.GetFolder(ref fid, out f);
-            var folder = (IShellFolder)f;
+            // Positions first. When they and the screen are the same as at the last full look, there is
+            // nothing to do, and asking Explorer for every icon's name can be skipped.
             int n; view.ItemCount(SVGIO_ALLVIEW, out n);
+            var sig = new StringBuilder();
+            sig.Append(mainId).Append('|').Append(mon.Left).Append(',').Append(mon.Top).Append(',').Append(mon.Right).Append(',').Append(mon.Bottom)
+               .Append('|').Append(work.Left).Append(',').Append(work.Top).Append(',').Append(work.Right).Append(',').Append(work.Bottom)
+               .Append('|').Append(origin.X).Append(',').Append(origin.Y).Append('|').Append(spacing.X).Append('x').Append(spacing.Y).Append('|').Append(auto);
             for (int i = 0; i < n; i++)
             {
                 IntPtr pidl; view.Item(i, out pidl);
@@ -265,14 +289,25 @@ public class IconKeeper
                 icons.Add(ic);
                 POINT pt; view.GetItemPosition(pidl, out pt);
                 ic.Screen = new POINT(pt.X + origin.X, pt.Y + origin.Y);
-                STRRET sr; folder.GetDisplayNameOf(pidl, SHGDN_FORPARSING, out sr);
-                string name; StrRetToBSTR(ref sr, pidl, out name);
-                ic.Name = name ?? ("#" + i);
+                sig.Append(';').Append(ic.Screen.X).Append(',').Append(ic.Screen.Y);
             }
-            Marshal.ReleaseComObject(folder);
+            string signature = sig.ToString();
+            if (!settling && signature == lastSignature) return;
+            lastSignature = null;
 
+            object f; Guid fid = typeof(IShellFolder).GUID;
+            view.GetFolder(ref fid, out f);
+            folder = (IShellFolder)f;
+            for (int i = 0; i < icons.Count; i++)
+            {
+                STRRET sr; folder.GetDisplayNameOf(icons[i].Pidl, SHGDN_FORPARSING, out sr);
+                string name; StrRetToBSTR(ref sr, icons[i].Pidl, out name);
+                icons[i].Name = name ?? ("#" + i);
+            }
+
+            string placesKey = mainId + "|" + (mon.Right - mon.Left) + "x" + (mon.Bottom - mon.Top);
             Dictionary<string, POINT> known;
-            places.TryGetValue(mainId, out known);
+            if (!places.TryGetValue(placesKey, out known)) places.TryGetValue(mainId, out known);
             Func<POINT, bool> onMain = p => p.X >= mon.Left && p.X < mon.Right && p.Y >= mon.Top && p.Y < mon.Bottom;
             Func<POINT, bool> inWork = p => p.X >= work.Left && p.X + spacing.X / 2 <= work.Right && p.Y >= work.Top && p.Y + spacing.Y / 2 <= work.Bottom;
 
@@ -284,11 +319,16 @@ public class IconKeeper
                     else { ic.NeedsSlot = true; ic.Move = true; }
                     continue;
                 }
-                POINT rel; bool hasPlace = known != null && known.TryGetValue(ic.Name, out rel);
-                POINT place = hasPlace ? new POINT(mon.Left + known[ic.Name].X, mon.Top + known[ic.Name].Y) : new POINT();
+                POINT rel = new POINT(); bool hasPlace = known != null && known.TryGetValue(ic.Name, out rel);
+                POINT place = hasPlace ? new POINT(mon.Left + rel.X, mon.Top + rel.Y) : new POINT();
                 hasPlace = hasPlace && inWork(place);
-                if (settling && hasPlace) { ic.Target = place; ic.Move = place.X != ic.Screen.X || place.Y != ic.Screen.Y; }
-                else if (!onMain(ic.Screen))
+                bool onMainNow = onMain(ic.Screen);
+                // After a monitor change every icon goes back to its place once; stray icons always do.
+                if (settling && hasPlace && (!onMainNow || placedThisChange.Add(ic.Name)))
+                {
+                    ic.Target = place; ic.Move = place.X != ic.Screen.X || place.Y != ic.Screen.Y;
+                }
+                else if (!onMainNow)
                 {
                     if (hasPlace) { ic.Target = place; ic.Move = true; }
                     else { ic.NeedsSlot = true; ic.Move = true; }
@@ -329,13 +369,12 @@ public class IconKeeper
             if (moves.Count > 0)
             {
                 if (DryRun)
-                    foreach (var m in moves) log(string.Format("desktop icons (dry run): {0} {1},{2} -> {3},{4}", Path.GetFileName(m.Name), m.Screen.X, m.Screen.Y, m.Target.X, m.Target.Y));
+                    foreach (var m in moves) log(string.Format("desktop icons (dry run): {0} {1},{2} -> {3},{4}", ShortName(m.Name), m.Screen.X, m.Screen.Y, m.Target.X, m.Target.Y));
                 else
                 {
                     var pidls = moves.Select(m => m.Pidl).ToArray();
                     var pts = moves.Select(m => new POINT(m.Target.X - origin.X, m.Target.Y - origin.Y)).ToArray();
                     view.SelectAndPositionItems((uint)pidls.Length, pidls, pts, SVSI_POSITIONITEM | SVSI_NOSTATECHANGE);
-                    lock (gate) movedThisChange += moves.Count;
                     log(string.Format("desktop icons: moved {0} back onto the main screen ({1})", moves.Count,
                         string.Join(", ", moves.Take(6).Select(m => Path.GetFileNameWithoutExtension(m.Name)).ToArray()) + (moves.Count > 6 ? ", ..." : "")));
                 }
@@ -349,42 +388,41 @@ public class IconKeeper
                     if (onMain(ic.Target)) now[ic.Name] = new POINT(ic.Target.X - mon.Left, ic.Target.Y - mon.Top);
                 if (known == null || known.Count != now.Count || now.Any(kv => { POINT o; return !known.TryGetValue(kv.Key, out o) || o.X != kv.Value.X || o.Y != kv.Value.Y; }))
                 {
-                    places[mainId] = now;
+                    places[placesKey] = now;
                     placesDirty = true;
                 }
                 if (placesDirty) Save();
             }
+            if (!settling && moves.Count == 0) lastSignature = signature;
         }
         finally
         {
             foreach (var ic in icons) if (ic.Pidl != IntPtr.Zero) Marshal.FreeCoTaskMem(ic.Pidl);
+            if (folder != null) Marshal.ReleaseComObject(folder);
         }
+    }
+
+    // "C:\Users\...\Desktop\Game.lnk" -> "Game.lnk"
+    static string ShortName(string parsingName)
+    {
+        if (string.IsNullOrEmpty(parsingName)) return parsingName;
+        int i = parsingName.LastIndexOf('\\');
+        return i >= 0 && i < parsingName.Length - 1 ? parsingName.Substring(i + 1) : parsingName;
     }
 
     // ------------------------------------------------------------------ main monitor
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct MONITORINFOEX { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice; }
-    delegate bool MonEnumProc(IntPtr h, IntPtr hdc, ref RECT r, IntPtr d);
-    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonEnumProc cb, IntPtr d);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr h, ref MONITORINFOEX mi);
-
-    bool MainMonitor(out RECT mon, out RECT work, out string id)
+    // The main monitor, and an id that stays the same for it (its device path, or else its GDI name).
+    bool MainMonitor(out DesktopMonitors.Monitor main, out string id)
     {
-        var found = new MONITORINFOEX();
-        bool ok = false;
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hm, IntPtr dc, ref RECT r, IntPtr d) =>
-        {
-            var mi = new MONITORINFOEX(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
-            if (GetMonitorInfo(hm, ref mi) && (mi.dwFlags & 1) != 0) { found = mi; ok = true; return false; }
-            return true;
-        }, IntPtr.Zero);
-        mon = found.rcMonitor; work = found.rcWork; id = found.szDevice;
-        if (!ok) return false;
+        main = DesktopMonitors.Primary();
+        id = null;
+        if (main == null) return false;
+        id = main.Device;
         var active = DisplayCfg.Query(DisplayCfg.QDC_ONLY_ACTIVE_PATHS);
         if (active != null)
             foreach (var p in active.Paths)
-                if (string.Equals(DisplayCfg.GdiName(p), found.szDevice, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(DisplayCfg.GdiName(p), main.Device, StringComparison.OrdinalIgnoreCase))
                 {
                     string dp = DisplayCfg.MonitorDevicePath(p);
                     if (!string.IsNullOrEmpty(dp)) { id = dp; break; }

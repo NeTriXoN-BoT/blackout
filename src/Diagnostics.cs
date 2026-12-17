@@ -22,10 +22,9 @@ public static class Diagnostics
         foreach (var v in started)
         {
             sb.AppendLine("--- " + v.Name);
-            if (v is NvidiaVendor) sb.Append(((NvidiaVendor)v).Describe());
-            if (v is AmdVendor) sb.Append(((AmdVendor)v).Describe());
-            if (v is IntelVendor) sb.Append(((IntelVendor)v).Describe());
+            sb.Append(v.Describe());
         }
+        sb.AppendLine("--- fullscreen app in front: " + Fullscreen.Current());
         sb.AppendLine("--- monitors in the desktop");
         var active = DisplayCfg.Query(DisplayCfg.QDC_ONLY_ACTIVE_PATHS);
         if (active != null)
@@ -53,11 +52,14 @@ public static class Diagnostics
             {
                 string k = DisplayCfg.TargetKey(p);
                 if (!DisplayCfg.TargetAvailable(p) || !seen.Add(k)) continue;
-                sb.AppendFormat("'{0}' target={1} {2}\n", DisplayCfg.MonitorName(p), k, DisplayCfg.MonitorDevicePath(p));
+                string name, devicePath;
+                DisplayCfg.TargetInfo(p, out name, out devicePath);
+                sb.AppendFormat("'{0}' target={1} {2}\n", name, k, devicePath);
             }
         sb.AppendLine("--- desktop icons");
         string icons = null;
-        var t = new System.Threading.Thread(() => icons = IconKeeper.Describe());
+        // Background thread: if Explorer hangs, --diag still finishes and exits.
+        var t = new System.Threading.Thread(() => icons = IconKeeper.Describe()) { IsBackground = true };
         t.SetApartmentState(System.Threading.ApartmentState.STA);
         t.Start(); t.Join(15000);
         sb.Append(icons ?? "  (timed out)\n");

@@ -74,9 +74,13 @@ public class Watcher
     static readonly TimeSpan PollOn = TimeSpan.FromSeconds(0.25);        // monitors in use (Windows' own path)
     static readonly TimeSpan PollFast = TimeSpan.FromSeconds(0.1);       // right after an "off" or a sudden silence
     static readonly TimeSpan PollOff = TimeSpan.FromSeconds(0.25);       // monitors Blackout disconnected (driver path)
+    static readonly TimeSpan PollHeld = TimeSpan.FromSeconds(1);         // every monitor while a fullscreen app is in front
+    static readonly TimeSpan FullscreenGrace = TimeSpan.FromSeconds(10); // no layout change for this long after leaving one (Alt+Tab)
     static readonly TimeSpan CheckTime = TimeSpan.FromSeconds(6);        // driver path must answer within this after disconnecting
     static readonly TimeSpan ConfirmTime = TimeSpan.FromSeconds(12);     // Windows must see "on" within this after reconnecting
-    // Measured 27 Nov 2026: 13.6 checks/s caused 0 late frames at 240 Hz, so these rates are safe in games.
+    static readonly TimeSpan SessionEndWait = TimeSpan.FromSeconds(60);  // a logoff/shutdown still running after this was cancelled
+    // Measured 27 Nov 2026: 13.6 checks/s caused 0 late frames at 240 Hz. While a fullscreen app is in front
+    // the checks still slow down to one per second, since nothing is changed then anyway.
 
     volatile string[] cursorCandidates = new string[0];
     readonly RecoveryCursor cursor = new RecoveryCursor();
@@ -90,13 +94,14 @@ public class Watcher
     public readonly string Dir, LogPath, StatePath, UnwatchablePath;
 
     bool displayOn = true;
-    DateTime displayGraceUntil, nextVendorTry, nextAvailCheck;
-    bool stateDirty, wasPaused, fastPhase;
+    DateTime displayGraceUntil, nextVendorTry, nextAvailCheck, holdUntil;
+    bool stateDirty, wasPaused, fastPhase, holdLogged;
     string lastStatus = "", lastMonitors = "", topo = "";
     int lastMonCount = -1;
+    volatile bool anyOurs;          // for Emergency(), which may run on another thread
+    long sessionEndingTicks;        // UTC ticks of the last "Windows is logging off / shutting down", 0 = none
 
     public volatile bool Paused;
-    public volatile bool SessionEnding;
     public event Action<string, List<string>> StatusChanged;
     public event Action Stopped;
 
@@ -125,6 +130,19 @@ public class Watcher
 
     public void Suspending() { lock (gate) displayOn = false; Log("PC going to sleep"); }
 
+    // Logoff/shutdown: monitors are not reconnected on the way out (Windows restores its own layout
+    // at the next start). Windows doesn't say when a shutdown is cancelled, so this expires.
+    public void SessionEnding() { Interlocked.Exchange(ref sessionEndingTicks, DateTime.UtcNow.Ticks); }
+
+    bool Ending
+    {
+        get
+        {
+            long t = Interlocked.Read(ref sessionEndingTicks);
+            return t != 0 && DateTime.UtcNow - new DateTime(t, DateTimeKind.Utc) < SessionEndWait;
+        }
+    }
+
     public void Resumed()
     {
         lock (gate) { displayOn = true; displayGraceUntil = DateTime.Now + WakeGrace; }
@@ -141,7 +159,7 @@ public class Watcher
         }
         // Windows can reset its cursor clip during a mode change while the watcher is inside a driver call.
         var keys = cursorCandidates;
-        if (keys.Length > 0 && !Paused && !SessionEnding)
+        if (keys.Length > 0 && !Paused && !Ending)
         {
             var active = DisplayCfg.Query(DisplayCfg.QDC_ONLY_ACTIVE_PATHS);
             if (active != null) lock (cursor)
@@ -156,7 +174,8 @@ public class Watcher
         Log("started");
         StartVendors(true);
         try { LoadUnwatchable(); } catch (Exception ex) { Log("unwatchable list not loaded: " + ex.Message); }
-        try { LoadState(); } catch (Exception ex) { Log("state not loaded: " + ex.Message); }
+        try { LoadState(); }
+        catch (Exception ex) { try { StateDamaged(ex.GetType().Name + ": " + ex.Message); } catch { } }
         while (!quit.WaitOne(fastPhase ? 20 : 100))
         {
             try { Tick(); }
@@ -165,7 +184,7 @@ public class Watcher
         try
         {
             lock (cursor) cursor.Release();
-            if (!SessionEnding) ReattachAll("Blackout closed");
+            if (!Ending) ReattachAll("Blackout closed");
             SaveState();
         }
         catch (Exception ex) { Log("error on exit: " + ex); }
@@ -199,8 +218,8 @@ public class Watcher
         var activeKeys = new HashSet<string>();
         var primarySources = new HashSet<string>();
         foreach (var m in active.Modes)
-            if (DisplayCfg.U(m, 0) == 1 && DisplayCfg.I(m, 28) == 0 && DisplayCfg.I(m, 32) == 0)
-                primarySources.Add(string.Format("{0:X8}{1:X8}:{2}", DisplayCfg.I(m, 12), DisplayCfg.U(m, 8), DisplayCfg.U(m, 4)));
+            if (DisplayCfg.IsSourceMode(m) && DisplayCfg.I(m, 28) == 0 && DisplayCfg.I(m, 32) == 0)
+                primarySources.Add(DisplayCfg.ModeKey(m));
 
         string newTopo = string.Join("|", active.Paths.Select(p => DisplayCfg.TargetKey(p) + "=" + DisplayCfg.SourceKey(p)).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         bool topoChanged = newTopo != topo;
@@ -232,9 +251,10 @@ public class Watcher
             if (topoChanged || mon.VendorTopo != topo)
             {
                 mon.Gdi = DisplayCfg.GdiName(p);
-                string name = DisplayCfg.MonitorName(p);
+                string name, devicePath;
+                DisplayCfg.TargetInfo(p, out name, out devicePath);
                 mon.Name = string.IsNullOrEmpty(name) ? (mon.Gdi ?? "Monitor") : name;
-                mon.DevicePath = DisplayCfg.MonitorDevicePath(p) ?? mon.Key;
+                mon.DevicePath = string.IsNullOrEmpty(devicePath) ? mon.Key : devicePath;
                 mon.Vendor = null; mon.Handle = null;
                 foreach (var v in vendors)
                 {
@@ -293,9 +313,14 @@ public class Watcher
         bool on; DateTime grace;
         lock (gate) { on = displayOn; grace = displayGraceUntil; }
         bool paused = Paused;
-        // Exclusive fullscreen: the mouse is locked to the game anyway, and changing the layout could
-        // throw the game out of fullscreen, so disconnecting waits. Borderless games are handled normally.
-        bool game = ExclusiveFullscreenRunning();
+        // While a fullscreen app (a game, a video) is in front, and for a moment after it, no layout is
+        // changed: every change makes games re-check their screens (stutters, windows jumping, losing
+        // fullscreen). A monitor switched off meanwhile only gets the mouse kept away from it and is
+        // disconnected once the app is left. In exclusive fullscreen the game holds the mouse itself.
+        var fs = Fullscreen.Current();
+        bool game = fs == Fullscreen.Kind.Exclusive;
+        if (fs != Fullscreen.Kind.None) holdUntil = now + FullscreenGrace;
+        bool hold = now < holdUntil;
         bool watching = on && !paused && !game && now >= grace;
         foreach (var mon in mons.Values)
         {
@@ -309,7 +334,7 @@ public class Watcher
                 mon.Power = dv;
                 mon.Note(dv, DateTime.Now);
                 // No answer while disconnected = usually the monitor starting up: look again quickly.
-                mon.NextPoll = DateTime.Now + (mon.FreshSilence(DateTime.Now) ? PollFast : PollOff);
+                mon.NextPoll = DateTime.Now + (hold ? PollHeld : mon.FreshSilence(DateTime.Now) ? PollFast : PollOff);
                 if (dv >= 0) mon.CheckOk = true;
                 continue;
             }
@@ -330,7 +355,7 @@ public class Watcher
                 Log(string.Format("{0}: a check through {1} took {2:N0} ms (answer {3})", mon.Name, viaDriver ? "the graphics driver" : "Windows", (t - w0).TotalMilliseconds, v));
             mon.Note(v, t);
             // An "off" (or a sudden silence) gets re-checked quickly, so a real switch-off is confirmed fast.
-            mon.NextPoll = t + (Ddc.IsOff(v) || mon.FreshSilence(t) ? PollFast : PollOn);
+            mon.NextPoll = t + (hold ? PollHeld : Ddc.IsOff(v) || mon.FreshSilence(t) ? PollFast : PollOn);
             // Monitors go quiet for a moment while switching off, before they say "off". When "off"
             // follows such a silence, the switch-off started when it went quiet.
             if (v == -1 && prev == 1) mon.SilentSince = t;
@@ -389,7 +414,8 @@ public class Watcher
 
         // 4. disconnect monitors that were switched off
         now = DateTime.Now;
-        if (watching && now >= grace)
+        var held = new List<Mon>();     // off, but a fullscreen app is in front: disconnected later
+        if (watching)
         {
             var cands = mons.Values.Where(m => m.Active && !m.Ours && m.Vendor != null && m.Unwatchable == null && !m.ConfirmPending
                                                && m.OffStreak >= OffReadsNeeded && now - m.OffSince >= OffTimeNeeded
@@ -423,14 +449,28 @@ public class Watcher
                     var keep = cands.FirstOrDefault(c => c.Primary) ?? cands[0];
                     cands.Remove(keep);
                 }
-                if (cands.Count > 0) Detach(cands, active);
+                if (cands.Count > 0)
+                {
+                    if (hold) held = cands;
+                    else Detach(cands, active);
+                }
             }
         }
+        if (held.Count > 0 && !holdLogged)
+        {
+            Log(string.Join(", ", held.Select(c => c.Name).ToArray()) + " switched off; a fullscreen app is in front, so it is "
+                + "disconnected once you leave it (the mouse is kept off it meanwhile)");
+            holdLogged = true;
+        }
+        if (!hold) holdLogged = false;
 
         var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (on && !paused && !game)
+        {
             foreach (var m in mons.Values)
                 if (m.Ours || (m.Active && m.WindowsRestored && m.GuardCursor)) blocked.Add(m.Key);
+            foreach (var m in held) blocked.Add(m.Key);
+        }
         cursorCandidates = blocked.ToArray();
         // Detach may have changed the layout since the snapshot at the start of this tick.
         if (stateDirty && blocked.Count > 0) active = DisplayCfg.Query(DisplayCfg.QDC_ONLY_ACTIVE_PATHS);
@@ -440,11 +480,11 @@ public class Watcher
             else cursor.Release();
         }
         if (stateDirty) SaveState();
-        PublishStatus(paused, game);
+        PublishStatus(paused, hold);
         // Something is changing (an "off", a silence, a monitor starting up): wake up more often,
-        // so the 0.1 s re-checks really happen every 0.1 s.
+        // so the 0.1 s re-checks really happen every 0.1 s. Not while a fullscreen app is in front.
         DateTime end = DateTime.Now;
-        fastPhase = mons.Values.Any(m => m.FreshSilence(end) || (m.Active && !m.Ours && Ddc.IsOff(m.Power)));
+        fastPhase = !hold && mons.Values.Any(m => m.FreshSilence(end) || (m.Active && !m.Ours && Ddc.IsOff(m.Power)));
     }
 
     // ---------------------------------------------------------------- actions
@@ -456,7 +496,7 @@ public class Watcher
         DcConfig cfg = DisplayCfg.Without(active, keys);
         if (cfg == null) return;
         DateTime t0 = DateTime.Now;
-        int r = DisplayCfg.Apply(cfg, false);
+        int r = DisplayCfg.Apply(cfg);
         DateTime now = DateTime.Now;
         if (r == 0)
         {
@@ -469,6 +509,7 @@ public class Watcher
                 c.OffStreak = 0; c.NextPoll = now + PollOff; c.NextConnCheck = now.AddSeconds(2);
                 c.CheckOk = false; c.CheckUntil = now + CheckTime;
             }
+            anyOurs = true;
             stateDirty = true;
         }
         else
@@ -494,14 +535,23 @@ public class Watcher
         var cur = DisplayCfg.Query(DisplayCfg.QDC_ONLY_ACTIVE_PATHS);
         if (cur != null && mon.Before != null)
         {
+            // 1. This monitor back in its old place, everything else as it is now (a resolution or refresh
+            //    rate changed meanwhile, by hand or by a game, stays).
+            // 2. Same screens as before: the exact old layout.
+            // 3. Windows' saved layout (below).
+            var tries = new List<DcConfig>();
+            var merged = DisplayCfg.Restore(cur, mon.Before, mon.Key);
+            if (merged != null) tries.Add(merged);
             var curKeys = new HashSet<string>(cur.Paths.Select(p => DisplayCfg.TargetKey(p)));
             curKeys.Add(mon.Key);
-            var beforeKeys = new HashSet<string>(mon.Before.Paths.Select(p => DisplayCfg.TargetKey(p)));
-            // Same set of screens as before: restore that exact layout (keeps the main screen too).
-            DcConfig cfg = curKeys.SetEquals(beforeKeys) ? mon.Before
-                         : DisplayCfg.WithAdded(cur, mon.Before, new List<string> { mon.Key });
-            int r = DisplayCfg.Apply(cfg, false);
-            ok = r == 0 && IsActive(mon.Key);
+            if (curKeys.SetEquals(mon.Before.Paths.Select(p => DisplayCfg.TargetKey(p)))) tries.Add(mon.Before);
+            int r = -1;
+            foreach (var cfg in tries)
+            {
+                r = DisplayCfg.Apply(cfg);
+                ok = r == 0 && IsActive(mon.Key);
+                if (ok) break;
+            }
             if (!ok) Log("layout restore for " + mon.Name + " failed (error " + r + "), using Windows' saved layout");
         }
         if (!ok)
@@ -536,9 +586,8 @@ public class Watcher
     {
         try
         {
-            bool any;
-            lock (gate) any = mons.Values.Any(m => m.Ours);
-            if (!any) return;
+            // A flag, not a look at the monitor list: this may run on another thread while the list changes.
+            if (!anyOurs) return;
             DisplayCfg.ExtendFromDatabase();
             if (File.Exists(StatePath)) File.Delete(StatePath);
             Log("crashing: gave all disconnected monitors back to Windows");
@@ -570,20 +619,9 @@ public class Watcher
         }
     }
 
-    // ---------------------------------------------------------------- fullscreen check
-
-    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
-
-    static bool ExclusiveFullscreenRunning()
-    {
-        int s;
-        if (SHQueryUserNotificationState(out s) != 0) return false;
-        return s == 3;   // QUNS_RUNNING_D3D_FULL_SCREEN
-    }
-
     // ---------------------------------------------------------------- status for the tray
 
-    void PublishStatus(bool paused, bool game)
+    void PublishStatus(bool paused, bool hold)
     {
         var lines = new List<string>();
         int ours = 0, watched = 0;
@@ -606,7 +644,7 @@ public class Watcher
         string tip = paused ? "Blackout · paused"
                    : ours > 0 ? string.Format("Blackout · {0} off and disconnected", ours)
                    : string.Format("Blackout · watching {0} monitor{1}", watched, watched == 1 ? "" : "s");
-        if (game && !paused) lines.Add("(exclusive fullscreen game: waits until you leave it)");
+        if (hold && !paused) lines.Add("(fullscreen app in front: no changes until you leave it)");
         // ✓ = this graphics driver runs one of the monitors right now, ✗ = it doesn't (or isn't in this PC).
         var inUse = new HashSet<IVendor>(mons.Values.Where(m => m.Vendor != null).Select(m => m.Vendor));
         lines.Add("Graphics:  " + string.Join("  ·  ", allVendors.Select(v => v.Name + (inUse.Contains(v) ? " ✓" : " ✗")).ToArray()));
@@ -632,6 +670,7 @@ public class Watcher
     void SaveState()
     {
         stateDirty = false;
+        anyOurs = mons.Values.Any(m => m.Ours);
         var ours = mons.Values.Where(m => m.Ours && m.Before != null && m.Vendor != null && m.Handle != null).ToList();
         if (ours.Count == 0) { if (File.Exists(StatePath)) File.Delete(StatePath); return; }
         var sb = new StringBuilder();
@@ -641,27 +680,54 @@ public class Watcher
               .Append('\t').Append(B64(m.Name)).Append('\t').Append(B64(m.DevicePath)).Append('\t').Append(B64(m.Before.Serialize())).Append('\n');
         string tmp = StatePath + ".tmp";
         File.WriteAllText(tmp, sb.ToString());
-        if (File.Exists(StatePath)) File.Delete(StatePath);
-        File.Move(tmp, StatePath);
+        // Swapped in one step, so a crash in between never leaves no state (or half a state) behind.
+        if (File.Exists(StatePath)) File.Replace(tmp, StatePath, null);
+        else File.Move(tmp, StatePath);
     }
 
     void LoadState()
     {
+        if (File.Exists(StatePath + ".tmp")) File.Delete(StatePath + ".tmp");   // left over from a crash while saving
         if (!File.Exists(StatePath)) return;
         var lines = File.ReadAllLines(StatePath);
-        if (lines.Length == 0 || !lines[0].StartsWith("boot2\t")) { File.Delete(StatePath); return; }
-        var boot = new DateTime(long.Parse(lines[0].Substring(6)), DateTimeKind.Utc);
+        long bootTicks;
+        if (lines.Length == 0 || !lines[0].StartsWith("boot2\t") || !long.TryParse(lines[0].Substring(6), out bootTicks))
+        {
+            StateDamaged("its first line is not readable");
+            return;
+        }
+        var boot = new DateTime(bootTicks, DateTimeKind.Utc);
         if (Math.Abs((boot - BootTime()).TotalMinutes) > 2) { File.Delete(StatePath); return; } // from before a restart
+        int damaged = 0;
         foreach (var line in lines.Skip(1))
         {
-            var f = line.Split('\t');
-            if (f.Length != 7 || f[0] != "D") continue;
-            var m = new Mon { Key = f[1], Name = UnB64(f[4]), DevicePath = UnB64(f[5]), Before = DcConfig.Parse(UnB64(f[6])), Ours = true, CheckOk = true };
-            m.Vendor = vendors.FirstOrDefault(v => v.Name == f[2]);
-            if (m.Vendor != null) m.Handle = m.Vendor.Load(UnB64(f[3]));
-            mons[m.Key] = m;
-            Log("still disconnected from last run: " + m.Name);
+            if (line.Length == 0) continue;
+            try
+            {
+                var f = line.Split('\t');
+                if (f.Length != 7 || f[0] != "D") throw new FormatException("unknown line");
+                var m = new Mon { Key = f[1], Name = UnB64(f[4]), DevicePath = UnB64(f[5]), Before = DcConfig.Parse(UnB64(f[6])), Ours = true, CheckOk = true };
+                m.Vendor = vendors.FirstOrDefault(v => v.Name == f[2]);
+                if (m.Vendor != null) m.Handle = m.Vendor.Load(UnB64(f[3]));
+                mons[m.Key] = m;
+                Log("still disconnected from last run: " + m.Name);
+            }
+            catch (Exception) { damaged++; }
         }
+        anyOurs = mons.Values.Any(m => m.Ours);
+        if (damaged > 0) StateDamaged(damaged + " monitor line(s) are not readable");
+    }
+
+    // A monitor Blackout disconnected can't be tracked any more: hand everything back to Windows
+    // (it is disconnected again if it is still off).
+    void StateDamaged(string why)
+    {
+        Log("state.txt is damaged (" + why + "): giving all monitors back to Windows");
+        DisplayCfg.ExtendFromDatabase();
+        File.Delete(StatePath);
+        foreach (var m in mons.Values) m.Ours = false;
+        mons.Clear();
+        anyOurs = false;
     }
 
     // ---------------------------------------------------------------- log

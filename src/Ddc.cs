@@ -40,13 +40,7 @@ public static class Dxva
 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PHYSICAL_MONITOR { public IntPtr h; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string desc; }
-    [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct MONITORINFOEX { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice; }
-    delegate bool MonEnumProc(IntPtr h, IntPtr hdc, ref RECT r, IntPtr d);
 
-    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonEnumProc cb, IntPtr d);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr h, ref MONITORINFOEX mi);
     [DllImport("dxva2.dll")] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr h, out uint n);
     [DllImport("dxva2.dll")] static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr h, uint n, [Out] PHYSICAL_MONITOR[] a);
     [DllImport("dxva2.dll")] static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr h, byte code, out uint type, out uint cur, out uint max);
@@ -54,15 +48,9 @@ public static class Dxva
 
     static IntPtr Find(string gdi)
     {
-        IntPtr found = IntPtr.Zero;
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hm, IntPtr dc, ref RECT r, IntPtr d) =>
-        {
-            var mi = new MONITORINFOEX();
-            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
-            if (GetMonitorInfo(hm, ref mi) && string.Equals(mi.szDevice, gdi, StringComparison.OrdinalIgnoreCase)) { found = hm; return false; }
-            return true;
-        }, IntPtr.Zero);
-        return found;
+        foreach (var m in DesktopMonitors.All())
+            if (string.Equals(m.Device, gdi, StringComparison.OrdinalIgnoreCase)) return m.Handle;
+        return IntPtr.Zero;
     }
 
     // Current value of a VCP code for the monitor shown as \\.\DISPLAYn, or -1.

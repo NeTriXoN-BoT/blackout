@@ -19,12 +19,16 @@ public interface IVendor
     int GetVcp(object h, byte code, int attempts);                    // -1 = no valid answer
     string Save(object h);
     object Load(string s);
+    string Describe();                                                 // for --diag
 }
 
 static class Native
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibrary(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryEx(string name, IntPtr file, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr h, string name);
+
+    // Graphics-driver DLLs come from System32 only, never from the folder Blackout.exe is in.
+    public static IntPtr LoadSystemLibrary(string name) { return LoadLibraryEx(name, IntPtr.Zero, 0x800 /*LOAD_LIBRARY_SEARCH_SYSTEM32*/); }
 
     public static T Proc<T>(IntPtr lib, string name) where T : class
     {
@@ -132,7 +136,7 @@ public class AmdVendor : IVendor
     const int AdapterInfoSize = 1572, DisplayInfoSize = 552;
     const int CONNECTED = 1, MAPPED = 2;
 
-    public class Handle { public int Adapter, Display; public string Name; public int Mode; }   // Mode: 0 unknown, 1 combined, 2 split
+    public class Handle { public int Adapter, Display; public int Mode; }   // Mode: 0 unknown, 1 combined, 2 split
     class Adapter { public int Index, Vendor; public string Gdi; public bool IsAmd { get { return Vendor == 1002 || Vendor == 0x1002; } } }
     class Display { public int Logical, LogicalAdapter, PhysicalAdapter, Value, Mask; public string Name; public bool Connected { get { return (Mask & Value & CONNECTED) != 0; } } public bool Mapped { get { return (Mask & Value & MAPPED) != 0; } } }
 
@@ -142,7 +146,7 @@ public class AmdVendor : IVendor
         if (ctx != IntPtr.Zero) return true;
         try
         {
-            IntPtr lib = Native.LoadLibrary("atiadlxx.dll");
+            IntPtr lib = Native.LoadSystemLibrary("atiadlxx.dll");
             if (lib == IntPtr.Zero) return false;
             var create = Native.Proc<CreateD>(lib, "ADL2_Main_Control_Create");
             numAdapters = Native.Proc<NumAdaptersD>(lib, "ADL2_Adapter_NumberOfAdapters_Get");
@@ -166,7 +170,7 @@ public class AmdVendor : IVendor
         IntPtr buf = Marshal.AllocHGlobal(n * AdapterInfoSize);
         try
         {
-            for (int i = 0; i < n * AdapterInfoSize; i++) Marshal.WriteByte(buf, i, 0);
+            Marshal.Copy(new byte[n * AdapterInfoSize], 0, buf, n * AdapterInfoSize);   // zero it in one go
             for (int i = 0; i < n; i++) Marshal.WriteInt32(buf, i * AdapterInfoSize, AdapterInfoSize);
             if (adapterInfo(ctx, buf, n * AdapterInfoSize) != 0) return res;
             for (int i = 0; i < n; i++)
@@ -211,7 +215,7 @@ public class AmdVendor : IVendor
                 if (!a.IsAmd || !string.Equals(a.Gdi, gdi, StringComparison.OrdinalIgnoreCase)) continue;
                 var mine = Displays(a.Index).FindAll(d => d.Connected && d.Mapped && d.LogicalAdapter == a.Index);
                 if (mine.Count > 1) mine = mine.FindAll(d => string.Equals(d.Name, monitorName, StringComparison.OrdinalIgnoreCase));
-                if (mine.Count == 1) return new Handle { Adapter = a.Index, Display = mine[0].Logical, Name = mine[0].Name };
+                if (mine.Count == 1) return new Handle { Adapter = a.Index, Display = mine[0].Logical };
             }
         }
         catch { }
@@ -337,7 +341,7 @@ public class IntelVendor : IVendor
         if (api != IntPtr.Zero) return true;
         try
         {
-            IntPtr lib = Native.LoadLibrary("ControlLib.dll");
+            IntPtr lib = Native.LoadSystemLibrary("ControlLib.dll");
             if (lib == IntPtr.Zero) return false;
             var init = Native.Proc<InitD>(lib, "ctlInit");
             enumDevices = Native.Proc<EnumD>(lib, "ctlEnumerateDevices");
@@ -413,8 +417,11 @@ public class IntelVendor : IVendor
         try
         {
             var hd = (Handle)h;
-            var hits = Outputs().FindAll(o => o.Target == hd.Target);
-            if (hits.Count != 1) return false;
+            var all = Outputs();
+            if (all.Count == 0) return true;   // the driver listed nothing at all: can't tell (like AMD)
+            var hits = all.FindAll(o => o.Target == hd.Target);
+            if (hits.Count == 0) return false;
+            if (hits.Count > 1) return true;   // ambiguous: keep the handle, Windows' own check still applies
             hd.Output = hits[0].H;
             return (hits[0].Flags & ATTACHED) != 0;
         }

@@ -11,11 +11,11 @@ public static class Autostart
     static string Exe { get { return System.Reflection.Assembly.GetExecutingAssembly().Location; } }
     static string User { get { return Environment.UserDomainName + "\\" + Environment.UserName; } }
 
-    static dynamic Folder()
+    static dynamic Service()
     {
         dynamic svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
         svc.Connect();
-        return svc.GetFolder("\\");
+        return svc;
     }
 
     static dynamic Task(dynamic folder)
@@ -29,7 +29,7 @@ public static class Autostart
     {
         try
         {
-            dynamic task = Task(Folder());
+            dynamic task = Task(Service().GetFolder("\\"));
             if (task == null || !(bool)task.Enabled) return false;
             foreach (dynamic a in task.Definition.Actions)
                 if (string.Equals(Path.GetFullPath((string)a.Path), Path.GetFullPath(Exe), StringComparison.OrdinalIgnoreCase)) return true;
@@ -43,15 +43,14 @@ public static class Autostart
     {
         try
         {
-            dynamic folder = Folder();
+            dynamic svc = Service();
+            dynamic folder = svc.GetFolder("\\");
             dynamic task = Task(folder);
             if (!on)
             {
                 if (task != null) task.Enabled = false;
                 return null;
             }
-            dynamic svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
-            svc.Connect();
             dynamic def = svc.NewTask(0);
             def.RegistrationInfo.Description = "Disconnects monitors that are switched off and reconnects them when they are switched on.";
             def.Principal.UserId = User;

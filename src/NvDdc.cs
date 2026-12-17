@@ -126,17 +126,17 @@ public static class NvDdc
     public static int GetVcp(IntPtr gpu, uint displayId, byte code, int attempts = 2)
     {
         if (!ready) return -1;
+        var req = Ddc.Request(code);                                         // 51 82 01 code chk
+        var body = new byte[] { req[1], req[2], req[3], req[4] };            // NVAPI sends the 0x51 as register address
         for (int attempt = 0; attempt < attempts; attempt++)
         {
-            byte chk = (byte)(0x6E ^ 0x51 ^ 0x82 ^ 0x01 ^ code);
-            if (DoI2C(I2CWrite, gpu, displayId, new byte[] { 0x51 }, new byte[] { 0x82, 0x01, code, chk }) != 0) { Thread.Sleep(40); continue; }
+            if (DoI2C(I2CWrite, gpu, displayId, new byte[] { req[0] }, body) != 0) { Thread.Sleep(40); continue; }
             Thread.Sleep(45);
-            var rd = new byte[11];
+            var rd = new byte[11];                                           // 6E 88 02 result code type maxH maxL curH curL chk
             if (DoI2C(I2CRead, gpu, displayId, null, rd) != 0) { Thread.Sleep(40); continue; }
-            byte x = 0x50;
-            for (int i = 0; i < 10; i++) x ^= rd[i];
-            if (x != rd[10] || rd[1] != 0x88 || rd[2] != 0x02 || rd[3] != 0x00 || rd[4] != code) { Thread.Sleep(40); continue; }
-            return (rd[8] << 8) | rd[9];
+            int v = rd[0] == 0x6E ? Ddc.ParseReply(rd, rd.Length, code) : -1;
+            if (v >= 0) return v;
+            Thread.Sleep(40);
         }
         return -1;
     }

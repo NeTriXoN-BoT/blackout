@@ -9,6 +9,8 @@ Blackout fixes that by itself, for every connected monitor:
 - When you switch it back on, it comes back with exactly the position, resolution,
   refresh rate and rotation it had.
 - Desktop icons are kept on the main screen, also after monitors come and go.
+- While a game or another fullscreen app is in front, nothing is changed: a monitor
+  you switch off meanwhile is removed once you leave the game.
 
 Install:   double-click Install.cmd  (no admin rights needed)
 Uninstall: double-click Uninstall.cmd

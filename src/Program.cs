@@ -11,8 +11,11 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Blackout")]
 [assembly: AssemblyProduct("Blackout")]
 [assembly: AssemblyDescription("Disconnects monitors that are switched off, reconnects them when switched on")]
-[assembly: AssemblyVersion("2.8.2.0")]
-[assembly: AssemblyFileVersion("2.8.2.0")]
+[assembly: AssemblyVersion("2.9.0.0")]
+[assembly: AssemblyFileVersion("2.9.0.0")]
+// Native DLLs (user32, the graphics drivers' nvapi64 ...) only from System32, never from the folder
+// Blackout.exe happens to be in (e.g. Downloads, where a planted DLL could wait).
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 static class Program
 {
@@ -39,11 +42,12 @@ static class Program
             return 0;
         }
 
-        // --autostart on|off|status  (status: exit code 1 = on, 0 = off; on/off: 0 = done, 2 = failed)
-        if (args.Length > 1 && args[0].Equals("--autostart", StringComparison.OrdinalIgnoreCase))
+        // --autostart on|off|status  (status: exit code 1 = on, 0 = off; on/off: 0 = done, 2 = failed; 3 = unknown option)
+        if (args.Length > 0 && args[0].Equals("--autostart", StringComparison.OrdinalIgnoreCase))
         {
-            string mode = args[1].ToLowerInvariant();
+            string mode = args.Length > 1 ? args[1].ToLowerInvariant() : "";
             if (mode == "status") return Autostart.IsOn() ? 1 : 0;
+            if (mode != "on" && mode != "off") return 3;
             return Autostart.Set(mode == "on") == null ? 0 : 2;
         }
 
@@ -60,6 +64,8 @@ static class Program
         {
             if (!created) return 2;
             DpiAware();
+            // Errors in the tray (menu, icon) are logged by TrayApp instead of showing .NET's error dialog.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new TrayApp());
@@ -94,6 +100,8 @@ class TrayApp : ApplicationContext
             watcher.Log("crash: " + e.ExceptionObject);
             watcher.Emergency();
         };
+        // A failing menu click or tray update is not worth a crash: log it and carry on.
+        Application.ThreadException += (s, e) => watcher.Log("error in the tray: " + e.Exception);
         icons = new IconKeeper(watcher.Dir, quit, watcher.Log);
         settingsPath = System.IO.Path.Combine(watcher.Dir, "settings.txt");
         icons.Enabled = ReadSetting("icons", "on") == "on";
@@ -139,11 +147,18 @@ class TrayApp : ApplicationContext
 
         watcher.StatusChanged += (tip, lines) => ui.Post(delegate { icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; SetLines(lines); }, null);
         watcher.Stopped += () => ui.Post(delegate { Shutdown(); }, null);
-        SystemEvents.SessionEnding += delegate { watcher.SessionEnding = true; };
+        SystemEvents.SessionEnding += delegate { watcher.SessionEnding(); };
 
         var worker = new Thread(watcher.Run) { IsBackground = true, Name = "Blackout watcher" };
         worker.Start();
         icons.Start();
+    }
+
+    // settings.txt: one "key=value" per line (spaces around either are ignored).
+    static string SettingKey(string line)
+    {
+        int eq = line.IndexOf('=');
+        return eq > 0 ? line.Substring(0, eq).Trim() : null;
     }
 
     string ReadSetting(string key, string fallback)
@@ -152,10 +167,7 @@ class TrayApp : ApplicationContext
         {
             if (System.IO.File.Exists(settingsPath))
                 foreach (var line in System.IO.File.ReadAllLines(settingsPath))
-                {
-                    int eq = line.IndexOf('=');
-                    if (eq > 0 && line.Substring(0, eq).Trim() == key) return line.Substring(eq + 1).Trim();
-                }
+                    if (SettingKey(line) == key) return line.Substring(line.IndexOf('=') + 1).Trim();
         }
         catch { }
         return fallback;
@@ -168,7 +180,7 @@ class TrayApp : ApplicationContext
             var lines = new List<string>();
             if (System.IO.File.Exists(settingsPath))
                 foreach (var line in System.IO.File.ReadAllLines(settingsPath))
-                    if (!line.StartsWith(key + "=")) lines.Add(line);
+                    if (SettingKey(line) != key) lines.Add(line);
             lines.Add(key + "=" + value);
             System.IO.File.WriteAllLines(settingsPath, lines.ToArray());
         }
