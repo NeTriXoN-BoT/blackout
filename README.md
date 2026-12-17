@@ -77,6 +77,7 @@ CPU use (v2.1, 27 Nov 2026): about 0.06 % in Task Manager on a 32-thread CPU.
 | Path | What |
 | --- | --- |
 | `src\` | C# source (.NET Framework 4, built with the `csc.exe` that ships with Windows) |
+| `tools\MakeIcon.cs` | Draws the tray/exe icon; `build.ps1` writes it to `src\Blackout.ico` before compiling |
 | `build.ps1` | Builds `app\Blackout.exe` and the release zip `dist\Blackout-<version>.zip` |
 | `package\` | Install.cmd / Uninstall.cmd / README.txt that go into the zip |
 | `install.ps1` | Copies the exe to `%LOCALAPPDATA%\Programs\Blackout`, adds the logon task "Blackout", starts it |

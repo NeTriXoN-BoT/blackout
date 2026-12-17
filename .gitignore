@@ -1,6 +1,7 @@
 # Build output (build.ps1)
 app/
 dist/
+src/Blackout.ico
 
 # Runtime files
 *.log

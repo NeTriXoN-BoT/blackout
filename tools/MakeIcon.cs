@@ -97,6 +97,5 @@ public static class MakeIcon
             }
             foreach (var img in images) f.Write(img);
         }
-        using (var bmp = Draw(256)) bmp.Save(Path.ChangeExtension(path, ".png"), ImageFormat.Png);
     }
 }
