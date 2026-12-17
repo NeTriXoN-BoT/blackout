@@ -26,6 +26,7 @@ Copy-Item (Join-Path $root 'package\*') $stage
 $zip = Join-Path $root "dist\Blackout-$ver.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path "$stage\*" -DestinationPath $zip
+Remove-Item $stage -Recurse -Force   # only the zip stays in dist
 Write-Host "packaged $zip"
 
 # Refresh an existing per-user installation after a successful local release build.
