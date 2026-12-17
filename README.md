@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/NeTriXoN-BoT/blackout/releases/download/v2.9.0/Blackout-2.9.0.zip"><img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/download-windows.svg" width="236" alt="Download Blackout 2.9.0 for Windows (64-bit ZIP)"></a>
+  <a href="https://github.com/NeTriXoN-BoT/blackout/releases/latest/download/Blackout-Setup.exe"><img src="https://github.com/NeTriXoN-BoT/blackout/raw/9dec512dcc8050a937ba99f6ab593187908106e7/docs/artwork/download-windows.svg" width="236" alt="Download Blackout for Windows (64-bit installer)"></a>
 </p>
 
 **Blackout** runs in the Windows system tray. When you switch off a monitor, Blackout removes it
@@ -13,10 +13,10 @@ and Blackout restores its position, resolution, refresh rate and rotation.
 ## Get started
 
 1. On Windows 10 or 11 (64-bit), check that **DDC/CI** is enabled in your monitor’s menu.
-2. Download the Windows ZIP above or from the [latest release](https://github.com/NeTriXoN-BoT/blackout/releases/latest). Extract it and double-click `Install.cmd`. No admin rights are needed.
+2. Download `Blackout-Setup.exe` above or from the [latest release](https://github.com/NeTriXoN-BoT/blackout/releases/latest) and run it. No admin rights are needed. Running a newer setup updates Blackout in place.
 3. Right-click the crescent moon in the system tray to check your monitors or pause Blackout.
 
-To uninstall, double-click `Uninstall.cmd` in the extracted folder.
+To uninstall, open **Settings → Apps → Installed apps**, find **Blackout** and choose **Uninstall**. Monitors Blackout switched off are reconnected first.
 
 ## How it works
 
@@ -93,16 +93,18 @@ CPU use (v2.1, 27 Nov 2026): about 0.06 % in Task Manager on a 32-thread CPU.
 | --- | --- |
 | `src\` | C# source (.NET Framework 4, built with the `csc.exe` that ships with Windows) |
 | `tools\MakeIcon.cs` | Draws the tray/exe icon; `build.ps1` writes it to `src\Blackout.ico` before compiling |
-| `build.ps1` | Builds `app\Blackout.exe` and the release zip `dist\Blackout-<version>.zip` |
-| `package\` | Install.cmd / Uninstall.cmd / README.txt that go into the zip |
-| `install.ps1` | Copies the exe to `%LOCALAPPDATA%\Programs\Blackout`, adds the logon task "Blackout", starts it |
-| `uninstall.ps1` | Stops it (reconnecting monitors; if it must be forced, Win+P "Extend" brings them back), removes the task and the files |
+| `build.ps1` | Builds `app\Blackout.exe` and the installer `dist\Blackout-Setup.exe`, and updates an existing installation with it |
+| `installer\` | Inno Setup script (6.7 or newer: `winget install JRSoftware.InnoSetup`) and the wizard images |
 | `%LOCALAPPDATA%\Programs\Blackout\` | `Blackout.log`, `settings.txt`, `state.txt` (disconnected monitors, same boot only), `icons.txt` (remembered icon places), `unwatchable.txt` |
 
-Command line: `Blackout.exe --quit`, `--diag [file]` (report of drivers, monitors, readings, icons;
-icons by name only, no folder paths), `--autostart on|off|status`.
+The setup installs per user into `%LOCALAPPDATA%\Programs\Blackout`, adds a Start menu entry and an
+entry in Installed apps, and sets "Start with Windows" (the logon task "Blackout", the same switch as
+in the tray menu). It closes a running Blackout the same way Exit does, so its monitors are
+reconnected first; only if that takes over 20 s is it ended by force and Win+P "Extend" brings the
+monitors back. Uninstalling does the same, then removes the task, the shortcut and the folder.
 
-Run `install.ps1` from Explorer or a normal PowerShell.
+Command line: `Blackout.exe --quit`, `--diag [file]` (report of drivers, monitors, readings, icons;
+icons by name only, no folder paths), `--autostart on|off|remove|status`.
 
 ## Limits
 

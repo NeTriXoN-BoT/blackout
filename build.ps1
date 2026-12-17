@@ -1,4 +1,5 @@
-# Builds app\Blackout.exe with the C# compiler that ships with Windows (.NET Framework 4).
+# Builds app\Blackout.exe with the C# compiler that ships with Windows (.NET Framework 4),
+# then the installer dist\Blackout-Setup.exe with Inno Setup 6.7+ (winget install JRSoftware.InnoSetup).
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -13,34 +14,23 @@ $ico = Join-Path $root 'src\Blackout.ico'
 & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$out\Blackout.exe" "/win32icon:$ico" "/resource:$ico,Blackout.ico" `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:Microsoft.CSharp.dll $srcs
 if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
-Copy-Item (Join-Path $root 'install.ps1'), (Join-Path $root 'uninstall.ps1') $out -Force
 Write-Host "built $out\Blackout.exe"
 
-# Release zip for other PCs: dist\Blackout-<version>.zip
+# Installer for other PCs: dist\Blackout-Setup.exe
 $ver = (Get-Item "$out\Blackout.exe").VersionInfo.FileVersion -replace '\.0$', ''
-$stage = Join-Path $root "dist\Blackout-$ver"
-Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item "$out\Blackout.exe", (Join-Path $root 'install.ps1'), (Join-Path $root 'uninstall.ps1') $stage
-Copy-Item (Join-Path $root 'package\*') $stage
-$zip = Join-Path $root "dist\Blackout-$ver.zip"
-Remove-Item $zip -ErrorAction SilentlyContinue
-Compress-Archive -Path "$stage\*" -DestinationPath $zip
-Remove-Item $stage -Recurse -Force   # only the zip stays in dist
-Write-Host "packaged $zip"
+$iscc = @((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+          (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+          (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $iscc) { throw 'Inno Setup 6.7 or newer is needed for the installer: winget install JRSoftware.InnoSetup' }
+& $iscc /Q "/DAppVersion=$ver" (Join-Path $root 'installer\Blackout.iss')
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
+$setup = Join-Path $root 'dist\Blackout-Setup.exe'
+Write-Host "packaged $setup"
 
-# Refresh an existing per-user installation after a successful local release build.
-$installed = Join-Path $env:LOCALAPPDATA 'Programs\Blackout\Blackout.exe'
-if (Test-Path -LiteralPath $installed) {
-    $running = @(Get-Process Blackout -ErrorAction SilentlyContinue | Where-Object Path -eq $installed)
-    if ($running.Count) {
-        Start-Process $installed '--quit' -WindowStyle Hidden -Wait
-        foreach ($process in $running) {
-            if (!$process.WaitForExit(20000)) { throw 'Blackout is still closing. The installed copy has been preserved.' }
-        }
-    }
-    Copy-Item -LiteralPath "$out\Blackout.exe" -Destination $installed -Force
-    if ((Get-FileHash $installed).Hash -ne (Get-FileHash "$out\Blackout.exe").Hash) { throw 'Installed executable hash mismatch' }
-    if ($running.Count) { Start-Process $installed -WindowStyle Hidden }
+# Update an existing installation the normal way: the setup closes Blackout (it reconnects its
+# monitors), replaces it and starts the new version.
+if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Blackout\Blackout.exe')) {
+    $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "updating the installed Blackout failed (setup exit code $($p.ExitCode))" }
     Write-Host "updated installed Blackout to $ver"
 }

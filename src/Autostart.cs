@@ -38,6 +38,18 @@ public static class Autostart
         catch { return false; }
     }
 
+    // Deletes the logon task (for the uninstaller). Returns null on success, otherwise the error text.
+    public static string Remove()
+    {
+        try
+        {
+            dynamic folder = Service().GetFolder("\\");
+            if (Task(folder) != null) folder.DeleteTask(TaskName, 0);
+            return null;
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
     // Returns null on success, otherwise the error text.
     public static string Set(bool on)
     {

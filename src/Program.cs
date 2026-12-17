@@ -11,8 +11,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Blackout")]
 [assembly: AssemblyProduct("Blackout")]
 [assembly: AssemblyDescription("Disconnects monitors that are switched off, reconnects them when switched on")]
-[assembly: AssemblyVersion("2.9.0.0")]
-[assembly: AssemblyFileVersion("2.9.0.0")]
+[assembly: AssemblyVersion("2.9.1.0")]
+[assembly: AssemblyFileVersion("2.9.1.0")]
 // Native DLLs (user32, the graphics drivers' nvapi64 ...) only from System32, never from the folder
 // Blackout.exe happens to be in (e.g. Downloads, where a planted DLL could wait).
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -42,11 +42,13 @@ static class Program
             return 0;
         }
 
-        // --autostart on|off|status  (status: exit code 1 = on, 0 = off; on/off: 0 = done, 2 = failed; 3 = unknown option)
+        // --autostart on|off|remove|status  (status: exit code 1 = on, 0 = off; on/off/remove: 0 = done, 2 = failed;
+        // 3 = unknown option). remove deletes the logon task; the uninstaller uses it.
         if (args.Length > 0 && args[0].Equals("--autostart", StringComparison.OrdinalIgnoreCase))
         {
             string mode = args.Length > 1 ? args[1].ToLowerInvariant() : "";
             if (mode == "status") return Autostart.IsOn() ? 1 : 0;
+            if (mode == "remove") return Autostart.Remove() == null ? 0 : 2;
             if (mode != "on" && mode != "off") return 3;
             return Autostart.Set(mode == "on") == null ? 0 : 2;
         }
